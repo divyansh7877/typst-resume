@@ -219,3 +219,139 @@ button[type="submit"]:disabled {
 .download-btn.secondary:hover {
   background: #616f70;
 }
+
+.template-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+}
+
+.template-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.template-group label {
+  font-size: 0.85rem;
+  color: #666;
+  margin-bottom: 0.25rem;
+}
+
+.template-group select {
+  padding: 0.6rem;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  font-size: 0.95rem;
+  background: white;
+  cursor: pointer;
+}
+
+.template-group select:focus {
+  outline: none;
+  border-color: #3498db;
+}
+
+.editor-view {
+  background: white;
+  padding: 1.5rem;
+  border-radius: 8px;
+  margin-bottom: 1.5rem;
+  box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+}
+
+.editor-view h2 {
+  font-size: 1rem;
+  margin-bottom: 0.5rem;
+  color: #2c3e50;
+  border-bottom: 2px solid #3498db;
+  padding-bottom: 0.5rem;
+}
+
+.editor-view > p {
+  color: #666;
+  margin-bottom: 1.5rem;
+}
+
+.editor-section {
+  margin-bottom: 1.5rem;
+}
+
+.editor-section h3 {
+  font-size: 0.9rem;
+  color: #555;
+  margin-bottom: 0.5rem;
+}
+
+.editor-textarea {
+  width: 100%;
+  padding: 0.75rem;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  font-size: 0.85rem;
+  font-family: 'Monaco', 'Menlo', 'Courier New', monospace;
+  line-height: 1.5;
+  resize: vertical;
+  background: #fafafa;
+}
+
+.editor-textarea:focus {
+  outline: none;
+  border-color: #3498db;
+  background: white;
+}
+
+.editor-actions {
+  display: flex;
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.editor-actions button {
+  flex: 1;
+  padding: 0.75rem 1rem;
+  border: none;
+  border-radius: 4px;
+  font-size: 0.95rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.editor-actions button:first-child {
+  background: #ecf0f1;
+  color: #2c3e50;
+}
+
+.editor-actions button:first-child:hover {
+  background: #d5dbdb;
+}
+
+.editor-actions button:last-child {
+  background: #27ae60;
+  color: white;
+}
+
+.editor-actions button:last-child:hover:not(:disabled) {
+  background: #219a52;
+}
+
+.editor-actions button:last-child:disabled {
+  background: #95a5a6;
+  cursor: not-allowed;
+}
+
+.btn-secondary {
+  background: #ecf0f1;
+  color: #2c3e50;
+  padding: 0.75rem 1rem;
+  border: none;
+  border-radius: 4px;
+  font-size: 0.95rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.btn-secondary:hover {
+  background: #d5dbdb;
+}

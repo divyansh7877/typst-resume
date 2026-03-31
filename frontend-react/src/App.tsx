@@ -1,48 +1,35 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import './App.css'
 
 const API_BASE = 'http://localhost:8000'
 
-interface Experience {
-  title: string
-  company: string
-  dates: string
-  description: string
-  location: string
-}
-
-interface Education {
-  degree: string
-  institution: string
-  dates: string
-  gpa: string
-}
-
-interface PersonalDetails {
+interface ResumeType {
+  id: string
   name: string
-  email: string
-  phone: string
-  location: string
-  linkedin: string
-  experience: Experience[]
-  education: Education[]
-  skills: string[]
+  description: string
 }
+
+interface CoverLetterType {
+  id: string
+  name: string
+  description: string
+}
+
+type ViewState = 'form' | 'editor'
 
 function App() {
-  const [form, setForm] = useState<PersonalDetails>({
-    name: '',
-    email: '',
-    phone: '',
-    location: '',
-    linkedin: '',
-    experience: [{ title: '', company: '', dates: '', description: '', location: '' }],
-    education: [{ degree: '', institution: '', dates: '', gpa: '' }],
-    skills: [''],
-  })
   const [jobDescription, setJobDescription] = useState('')
+  const [resumeType, setResumeType] = useState('classic')
+  const [coverLetterType, setCoverLetterType] = useState('standard')
+  const [resumeTypes, setResumeTypes] = useState<ResumeType[]>([])
+  const [coverLetterTypes, setCoverLetterTypes] = useState<CoverLetterType[]>([])
   const [loading, setLoading] = useState(false)
+  const [finalizing, setFinalizing] = useState(false)
   const [error, setError] = useState('')
+  const [viewState, setViewState] = useState<ViewState>('form')
+  const [jobId, setJobId] = useState('')
+  const [resumeContent, setResumeContent] = useState('')
+  const [coverLetterContent, setCoverLetterContent] = useState('')
   const [result, setResult] = useState<{
     resume_pdf: string
     cover_letter_pdf: string
@@ -50,68 +37,38 @@ function App() {
     cover_letter_typ: string
   } | null>(null)
 
-  const updateExperience = (index: number, field: keyof Experience, value: string) => {
-    const newExp = [...form.experience]
-    newExp[index] = { ...newExp[index], [field]: value }
-    setForm({ ...form, experience: newExp })
-  }
+  // Load template types on mount
+  useEffect(() => {
+    fetch(`${API_BASE}/resume-types`)
+      .then(res => res.json())
+      .then(data => {
+        if (data.types && data.types.length > 0) {
+          setResumeTypes(data.types)
+          setResumeType(data.types[0].id)
+        }
+      })
+      .catch(console.error)
 
-  const addExperience = () => {
-    setForm({ ...form, experience: [...form.experience, { title: '', company: '', dates: '', description: '', location: '' }] })
-  }
+    fetch(`${API_BASE}/cover-letter-types`)
+      .then(res => res.json())
+      .then(data => {
+        if (data.types && data.types.length > 0) {
+          setCoverLetterTypes(data.types)
+          setCoverLetterType(data.types[0].id)
+        }
+      })
+      .catch(console.error)
+  }, [])
 
-  const removeExperience = (index: number) => {
-    setForm({ ...form, experience: form.experience.filter((_, i) => i !== index) })
-  }
-
-  const updateEducation = (index: number, field: keyof Education, value: string) => {
-    const newEdu = [...form.education]
-    newEdu[index] = { ...newEdu[index], [field]: value }
-    setForm({ ...form, education: newEdu })
-  }
-
-  const addEducation = () => {
-    setForm({ ...form, education: [...form.education, { degree: '', institution: '', dates: '', gpa: '' }] })
-  }
-
-  const removeEducation = (index: number) => {
-    setForm({ ...form, education: form.education.filter((_, i) => i !== index) })
-  }
-
-  const updateSkill = (index: number, value: string) => {
-    const newSkills = [...form.skills]
-    newSkills[index] = value
-    setForm({ ...form, skills: newSkills })
-  }
-
-  const addSkill = () => {
-    setForm({ ...form, skills: [...form.skills, ''] })
-  }
-
-  const removeSkill = (index: number) => {
-    setForm({ ...form, skills: form.skills.filter((_, i) => i !== index) })
-  }
-
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault()
     setLoading(true)
     setError('')
-    setResult(null)
 
     const payload = {
       job_description: jobDescription,
-      personal_details: {
-        name: form.name,
-        contact: {
-          email: form.email,
-          phone: form.phone,
-          location: form.location,
-          linkedin: form.linkedin,
-        },
-        experience: form.experience.filter(exp => exp.title || exp.company),
-        education: form.education.filter(edu => edu.degree || edu.institution),
-        skills: form.skills.filter(s => s.trim()),
-      },
+      resume_type: resumeType,
+      cover_letter_type: coverLetterType,
     }
 
     try {
@@ -127,6 +84,38 @@ function App() {
       }
 
       const data = await response.json()
+      setJobId(data.job_id)
+      setResumeContent(data.resume_content)
+      setCoverLetterContent(data.cover_letter_content)
+      setViewState('editor')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'An error occurred')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleFinalize = async () => {
+    setFinalizing(true)
+    setError('')
+
+    try {
+      const response = await fetch(`${API_BASE}/finalize`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          job_id: jobId,
+          resume_content: resumeContent,
+          cover_letter_content: coverLetterContent,
+        }),
+      })
+
+      if (!response.ok) {
+        const data = await response.json()
+        throw new Error(data.detail || 'Finalization failed')
+      }
+
+      const data = await response.json()
       setResult({
         resume_pdf: data.resume_pdf,
         cover_letter_pdf: data.cover_letter_pdf,
@@ -136,8 +125,16 @@ function App() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'An error occurred')
     } finally {
-      setLoading(false)
+      setFinalizing(false)
     }
+  }
+
+  const handleRegenerate = () => {
+    setViewState('form')
+    setJobId('')
+    setResumeContent('')
+    setCoverLetterContent('')
+    setResult(null)
   }
 
   return (
@@ -147,176 +144,86 @@ function App() {
         <p>Paste your job description to generate tailored documents</p>
       </header>
 
-      <form onSubmit={handleSubmit}>
-        <section>
-          <h2>Personal Details</h2>
-          <div className="grid-2">
-            <input
-              type="text"
-              placeholder="Full Name"
-              value={form.name}
-              onChange={(e) => setForm({ ...form, name: e.target.value })}
+      {viewState === 'form' && (
+        <form onSubmit={handleGenerate}>
+          <section>
+            <h2>Job Description</h2>
+            <textarea
+              placeholder="Paste the job description here..."
+              value={jobDescription}
+              onChange={(e) => setJobDescription(e.target.value)}
               required
+              rows={10}
             />
-            <input
-              type="email"
-              placeholder="Email"
-              value={form.email}
-              onChange={(e) => setForm({ ...form, email: e.target.value })}
-              required
-            />
-            <input
-              type="tel"
-              placeholder="Phone"
-              value={form.phone}
-              onChange={(e) => setForm({ ...form, phone: e.target.value })}
-            />
-            <input
-              type="text"
-              placeholder="Location (City, State)"
-              value={form.location}
-              onChange={(e) => setForm({ ...form, location: e.target.value })}
+          </section>
+
+          <section>
+            <h2>Template Options</h2>
+            <div className="template-options">
+              <div className="template-group">
+                <label>Resume Type</label>
+                <select value={resumeType} onChange={(e) => setResumeType(e.target.value)}>
+                  {resumeTypes.map(type => (
+                    <option key={type.id} value={type.id}>{type.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="template-group">
+                <label>Cover Letter Type</label>
+                <select value={coverLetterType} onChange={(e) => setCoverLetterType(e.target.value)}>
+                  {coverLetterTypes.map(type => (
+                    <option key={type.id} value={type.id}>{type.name}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </section>
+
+          {error && <div className="error">{error}</div>}
+
+          <button type="submit" disabled={loading}>
+            {loading ? 'Generating...' : 'Generate Resume & Cover Letter'}
+          </button>
+        </form>
+      )}
+
+      {viewState === 'editor' && (
+        <section className="editor-view">
+          <h2>Edit Generated Content</h2>
+          <p>Review and edit your resume and cover letter before finalizing.</p>
+
+          <div className="editor-section">
+            <h3>Resume (Typst Content)</h3>
+            <textarea
+              className="editor-textarea"
+              value={resumeContent}
+              onChange={(e) => setResumeContent(e.target.value)}
+              rows={20}
             />
           </div>
-          <input
-            type="text"
-            placeholder="LinkedIn URL"
-            value={form.linkedin}
-            onChange={(e) => setForm({ ...form, linkedin: e.target.value })}
-            style={{ width: '100%' }}
-          />
-        </section>
 
-        <section>
-          <h2>Experience</h2>
-          {form.experience.map((exp, i) => (
-            <div key={i} className="card">
-              <div className="grid-2">
-                <input
-                  type="text"
-                  placeholder="Job Title"
-                  value={exp.title}
-                  onChange={(e) => updateExperience(i, 'title', e.target.value)}
-                />
-                <input
-                  type="text"
-                  placeholder="Company"
-                  value={exp.company}
-                  onChange={(e) => updateExperience(i, 'company', e.target.value)}
-                />
-                <input
-                  type="text"
-                  placeholder="Dates (e.g., 2022-Present)"
-                  value={exp.dates}
-                  onChange={(e) => updateExperience(i, 'dates', e.target.value)}
-                />
-                <input
-                  type="text"
-                  placeholder="Location"
-                  value={exp.location}
-                  onChange={(e) => updateExperience(i, 'location', e.target.value)}
-                />
-              </div>
-              <textarea
-                placeholder="Description / Achievements"
-                value={exp.description}
-                onChange={(e) => updateExperience(i, 'description', e.target.value)}
-              />
-              {form.experience.length > 1 && (
-                <button type="button" className="btn-remove" onClick={() => removeExperience(i)}>
-                  Remove
-                </button>
-              )}
-            </div>
-          ))}
-          <button type="button" className="btn-add" onClick={addExperience}>
-            + Add Experience
-          </button>
-        </section>
-
-        <section>
-          <h2>Education</h2>
-          {form.education.map((edu, i) => (
-            <div key={i} className="card">
-              <div className="grid-2">
-                <input
-                  type="text"
-                  placeholder="Degree"
-                  value={edu.degree}
-                  onChange={(e) => updateEducation(i, 'degree', e.target.value)}
-                />
-                <input
-                  type="text"
-                  placeholder="Institution"
-                  value={edu.institution}
-                  onChange={(e) => updateEducation(i, 'institution', e.target.value)}
-                />
-                <input
-                  type="text"
-                  placeholder="Dates"
-                  value={edu.dates}
-                  onChange={(e) => updateEducation(i, 'dates', e.target.value)}
-                />
-                <input
-                  type="text"
-                  placeholder="GPA (optional)"
-                  value={edu.gpa}
-                  onChange={(e) => updateEducation(i, 'gpa', e.target.value)}
-                />
-              </div>
-              {form.education.length > 1 && (
-                <button type="button" className="btn-remove" onClick={() => removeEducation(i)}>
-                  Remove
-                </button>
-              )}
-            </div>
-          ))}
-          <button type="button" className="btn-add" onClick={addEducation}>
-            + Add Education
-          </button>
-        </section>
-
-        <section>
-          <h2>Skills</h2>
-          <div className="skills-list">
-            {form.skills.map((skill, i) => (
-              <div key={i} className="skill-input">
-                <input
-                  type="text"
-                  placeholder="Skill"
-                  value={skill}
-                  onChange={(e) => updateSkill(i, e.target.value)}
-                />
-                {form.skills.length > 1 && (
-                  <button type="button" className="btn-remove-sm" onClick={() => removeSkill(i)}>
-                    ×
-                  </button>
-                )}
-              </div>
-            ))}
+          <div className="editor-section">
+            <h3>Cover Letter (Typst Content)</h3>
+            <textarea
+              className="editor-textarea"
+              value={coverLetterContent}
+              onChange={(e) => setCoverLetterContent(e.target.value)}
+              rows={15}
+            />
           </div>
-          <button type="button" className="btn-add" onClick={addSkill}>
-            + Add Skill
-          </button>
+
+          {error && <div className="error">{error}</div>}
+
+          <div className="editor-actions">
+            <button type="button" className="btn-secondary" onClick={handleRegenerate}>
+              ← Regenerate
+            </button>
+            <button type="button" onClick={handleFinalize} disabled={finalizing}>
+              {finalizing ? 'Finalizing...' : 'Finalize & Download PDF'}
+            </button>
+          </div>
         </section>
-
-        <section>
-          <h2>Job Description</h2>
-          <textarea
-            placeholder="Paste the job description here..."
-            value={jobDescription}
-            onChange={(e) => setJobDescription(e.target.value)}
-            required
-            rows={8}
-          />
-        </section>
-
-        {error && <div className="error">{error}</div>}
-
-        <button type="submit" disabled={loading}>
-          {loading ? 'Generating...' : 'Generate Resume & Cover Letter'}
-        </button>
-      </form>
+      )}
 
       {result && (
         <section className="results">
@@ -336,6 +243,9 @@ function App() {
               Cover Letter (.typ)
             </a>
           </div>
+          <button type="button" className="btn-secondary" onClick={handleRegenerate}>
+            Generate New Documents
+          </button>
         </section>
       )}
     </div>

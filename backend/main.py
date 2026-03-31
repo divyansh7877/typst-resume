@@ -8,7 +8,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
-from openai import OpenAI
+from anthropic import Anthropic
 
 app = FastAPI(title="Typst Resume Generator")
 
@@ -20,31 +20,106 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Initialize OpenAI client
-client = OpenAI(api_key=os.environ.get("OPENAI_API_KEY", ""))
+# Initialize Anthropic client (MiniMax Anthropic-compatible API)
+# MINIMAX_API_KEY env var should contain your API key
+# base_url should point to MiniMax's API endpoint
+client = Anthropic(
+    api_key=os.environ.get("MINIMAX_API_KEY", ""),
+    base_url=os.environ.get("MINIMAX_BASE_URL", "https://api.minimax.io/anthropic"),
+)
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
 OUTPUT_DIR = Path(__file__).parent / "output"
 OUTPUT_DIR.mkdir(exist_ok=True)
 
+# Data files
+DATA_DIR = Path(__file__).parent.parent / "data"
+MEMORY_FILE = DATA_DIR / "memory.json"
+RESUME_TYPES_FILE = DATA_DIR / "resume_types.json"
+COVER_LETTER_TYPES_FILE = DATA_DIR / "cover_letter_types.json"
+RULES_FILE = Path(__file__).parent.parent / "base" / "rules.md"
+
+
+def load_memory() -> dict:
+    """Load memory data from JSON file."""
+    if not MEMORY_FILE.exists():
+        return {}
+    with open(MEMORY_FILE, "r") as f:
+        return json.load(f)
+
+
+def load_rules() -> str:
+    """Load rules from markdown file."""
+    if not RULES_FILE.exists():
+        return ""
+    with open(RULES_FILE, "r") as f:
+        return f.read()
+
+
+def load_resume_types() -> dict:
+    """Load resume types configuration."""
+    if not RESUME_TYPES_FILE.exists():
+        return {"types": []}
+    with open(RESUME_TYPES_FILE, "r") as f:
+        return json.load(f)
+
+
+def load_cover_letter_types() -> dict:
+    """Load cover letter types configuration."""
+    if not COVER_LETTER_TYPES_FILE.exists():
+        return {"types": []}
+    with open(COVER_LETTER_TYPES_FILE, "r") as f:
+        return json.load(f)
+
 
 class GenerateRequest(BaseModel):
     job_description: str
-    personal_details: dict
-    resume_template: Optional[str] = None
-    cover_letter_template: Optional[str] = None
+    personal_details: Optional[dict] = None
+    resume_type: Optional[str] = "classic"
+    cover_letter_type: Optional[str] = "standard"
 
 
-def extract_key_info_with_ai(job_description: str, personal_details: dict) -> dict:
-    """Use Claude AI to extract and tailor resume/cover letter content."""
+class FinalizeRequest(BaseModel):
+    job_id: str
+    resume_content: str
+    cover_letter_content: str
+
+
+def extract_key_info_with_ai(
+    job_description: str,
+    personal_details: dict,
+    memory: dict,
+    rules: str,
+    resume_type: str = "classic",
+    cover_letter_type: str = "standard"
+) -> dict:
+    """Use AI to extract and tailor resume/cover letter content."""
+
+    memory_context = ""
+    if memory:
+        memory_context = f"""
+## User Memory (Reference for projects, achievements, experience):
+{json.dumps(memory, indent=2)}
+"""
+
+    rules_context = ""
+    if rules:
+        rules_context = f"""
+## Content Rules (MUST follow these):
+{rules}
+"""
 
     prompt = f"""You are a professional resume writer. Analyze the job description and personal details below, then extract the most relevant information for a tailored application.
 
 ## Job Description:
 {job_description}
-
+{memory_context}
 ## Personal Details:
 {json.dumps(personal_details, indent=2)}
+{rules_context}
+## Template Types
+- Resume type: {resume_type}
+- Cover letter type: {cover_letter_type}
 
 ## Your Task:
 Extract and organize:
@@ -73,57 +148,27 @@ Return ONLY valid JSON in this exact format, no markdown:
 }}
 """
 
-    response = client.chat.completions.create(
-        model="gpt-4o",
-        max_tokens=4096,
+    response = client.messages.create(
+        model="MiniMax-M2.7",
+        max_tokens=8000,
         messages=[{"role": "user", "content": prompt}]
     )
 
-    content = response.choices[0].message.content.strip()
+    # MiniMax returns content as list with ThinkingBlock and TextBlock - find the TextBlock
+    from anthropic.types import TextBlock
+    content = None
+    for block in response.content:
+        if isinstance(block, TextBlock):
+            content = block.text.strip()
+            break
+
+    if content is None:
+        raise ValueError(f"No TextBlock found in response.content: {response.content}")
     if content.startswith("```"):
         content = content.split("\n")[1:-1]
         content = "\n".join(content)
 
     return json.loads(content)
-
-
-def render_typst(template_path: Path, data: dict, output_path: Path):
-    """Render a Typst template with data to PDF."""
-    # Convert data to Typst-compatible format
-    typst_data = convert_to_typst(data)
-
-    # Write data file
-    data_file = output_path.with_suffix(".json")
-    with open(data_file, "w") as f:
-        json.dump(typst_data, f)
-
-    # Run typst compile
-    result = subprocess.run(
-        ["typst", "compile", str(template_path), str(output_path)],
-        capture_output=True,
-        text=True
-    )
-
-    if result.returncode != 0:
-        raise Exception(f"Typst compilation failed: {result.stderr}")
-
-
-def convert_to_typst(data: dict) -> dict:
-    """Convert Python dict to Typst-compatible format."""
-    # Handle nested dicts and lists for Typst
-    result = {}
-    for key, value in data.items():
-        if isinstance(value, dict):
-            result[key] = convert_to_typst(value)
-        elif isinstance(value, list):
-            result[key] = [convert_to_typst(v) if isinstance(v, dict) else v for v in value]
-        elif isinstance(value, bool):
-            result[key] = value
-        elif value is None:
-            result[key] = ""
-        else:
-            result[key] = value
-    return result
 
 
 def generate_typst_content(template_name: str, data: dict) -> str:
@@ -136,10 +181,8 @@ def generate_typst_content(template_name: str, data: dict) -> str:
     with open(template_path, "r") as f:
         template = f.read()
 
-    # Simple template replacement
     content = template
 
-    # Flatten data for simple replacements
     def replace_value(match):
         key = match.group(1)
         keys = key.split(".")
@@ -151,11 +194,9 @@ def generate_typst_content(template_name: str, data: dict) -> str:
                 return ""
         return str(value) if value else ""
 
-    # Replace simple key values
     import re
     content = re.sub(r'#\((\w+(?:\.\w+)?)\)', replace_value, content)
 
-    # Handle lists (experience, education, skills) - using .format() to avoid f-string issues
     if "experience" in data and data["experience"]:
         exp_block = []
         for exp in data["experience"]:
@@ -214,13 +255,27 @@ def generate_typst_content(template_name: str, data: dict) -> str:
 
 @app.post("/generate")
 async def generate_resume(request: GenerateRequest):
-    """Generate resume and cover letter based on job description."""
+    """Generate resume and cover letter content based on job description. Returns content for editor, not PDF."""
     try:
+        # Load memory and rules
+        memory = load_memory()
+        rules = load_rules()
+
+        # Use memory.json for personal details if not provided
+        personal_details = request.personal_details if request.personal_details else memory
+
         # Extract tailored content using AI
-        extracted = extract_key_info_with_ai(request.job_description, request.personal_details)
+        extracted = extract_key_info_with_ai(
+            request.job_description,
+            personal_details,
+            memory,
+            rules,
+            request.resume_type,
+            request.cover_letter_type
+        )
 
         # Merge with personal details
-        full_data = {**request.personal_details, **extracted}
+        full_data = {**personal_details, **extracted}
 
         job_id = str(uuid.uuid4())[:8]
 
@@ -228,7 +283,7 @@ async def generate_resume(request: GenerateRequest):
         resume_typst = generate_typst_content("resume", full_data)
         cover_typst = generate_typst_content("cover-letter", full_data)
 
-        # Save Typst files
+        # Save Typst files for later finalization
         resume_typ_path = OUTPUT_DIR / f"resume_{job_id}.typ"
         cover_typ_path = OUTPUT_DIR / f"cover_letter_{job_id}.typ"
 
@@ -237,6 +292,41 @@ async def generate_resume(request: GenerateRequest):
 
         with open(cover_typ_path, "w") as f:
             f.write(cover_typst)
+
+        return {
+            "job_id": job_id,
+            "resume_content": resume_typst,
+            "cover_letter_content": cover_typst,
+            "extracted_content": extracted
+        }
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/finalize")
+async def finalize_documents(request: FinalizeRequest):
+    """Compile edited Typst content to PDF."""
+    try:
+        job_id = request.job_id
+
+        # Use the Typst files saved during generation
+        resume_typ_path = OUTPUT_DIR / f"resume_{job_id}.typ"
+        cover_typ_path = OUTPUT_DIR / f"cover_letter_{job_id}.typ"
+
+        if not resume_typ_path.exists():
+            raise HTTPException(status_code=404, detail="Resume file not found. Please generate again.")
+        if not cover_typ_path.exists():
+            raise HTTPException(status_code=404, detail="Cover letter file not found. Please generate again.")
+
+        # Write the edited content
+        with open(resume_typ_path, "w") as f:
+            f.write(request.resume_content)
+
+        with open(cover_typ_path, "w") as f:
+            f.write(request.cover_letter_content)
 
         # Compile to PDF
         resume_pdf_path = OUTPUT_DIR / f"resume_{job_id}.pdf"
@@ -261,16 +351,42 @@ async def generate_resume(request: GenerateRequest):
             raise HTTPException(status_code=500, detail="Cover letter compilation failed: " + (e.stderr.decode() if e.stderr else "Unknown error"))
 
         return {
-            "job_id": job_id,
             "resume_pdf": f"/download/resume_{job_id}.pdf",
             "cover_letter_pdf": f"/download/cover_letter_{job_id}.pdf",
             "resume_typ": f"/download/resume_{job_id}.typ",
-            "cover_letter_typ": f"/download/cover_letter_{job_id}.typ",
-            "extracted_content": extracted
+            "cover_letter_typ": f"/download/cover_letter_{job_id}.typ"
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
+        import traceback
+        traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/memory")
+async def get_memory():
+    """Get memory data."""
+    return load_memory()
+
+
+@app.get("/rules")
+async def get_rules():
+    """Get rules from markdown file."""
+    return {"rules": load_rules()}
+
+
+@app.get("/resume-types")
+async def get_resume_types():
+    """Get available resume types."""
+    return load_resume_types()
+
+
+@app.get("/cover-letter-types")
+async def get_cover_letter_types():
+    """Get available cover letter types."""
+    return load_cover_letter_types()
 
 
 @app.get("/download/{filename}")
